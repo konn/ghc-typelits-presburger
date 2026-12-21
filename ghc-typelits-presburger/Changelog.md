@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.5.0
+
+* Supports GHC 9.14 (removes `ghc-tcplugins-extra` dependency on GHC >= 9.14)
+* Drops GHC <9.6 from tested-with
+
 ## 0.7.4.0
 
 * Supports GHC 9.10

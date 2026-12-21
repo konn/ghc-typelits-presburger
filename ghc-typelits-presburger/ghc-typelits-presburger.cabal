@@ -1,6 +1,6 @@
 cabal-version: 3.4
 name: ghc-typelits-presburger
-version: 0.7.4.2
+version: 0.7.5.0
 synopsis: Presburger Arithmetic Solver for GHC Type-level natural numbers.
 description:
   @ghc-typelits-presburger@ augments GHC type-system with Presburger
@@ -28,8 +28,9 @@ build-type: Simple
 tested-with:
   ghc ==9.6.7
   ghc ==9.8.4
-  ghc ==9.10.2
-  ghc ==9.12.2
+  ghc ==9.10.3
+  ghc ==9.12.5
+  ghc ==9.14.2
 
 extra-source-files:
   Changelog.md
@@ -74,13 +75,15 @@ library
   build-depends:
     base >=4.7 && <5,
     containers,
-    ghc <9.13,
-    ghc-tcplugins-extra >=0.2 && <0.6,
+    ghc <9.15,
     mtl,
     pretty,
     reflection,
     syb,
     transformers,
+
+  if impl(ghc <9.14)
+    build-depends: ghc-tcplugins-extra >=0.2 && <0.7
 
 executable simple-arith-core
   import: defaults

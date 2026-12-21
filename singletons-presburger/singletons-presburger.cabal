@@ -22,8 +22,9 @@ license-file: LICENSE
 tested-with:
   ghc ==9.6.7
   ghc ==9.8.4
-  ghc ==9.10.2
-  ghc ==9.12.2
+  ghc ==9.10.3
+  ghc ==9.12.5
+  ghc ==9.14.2
 
 extra-source-files: Changelog.md
 build-type: Simple

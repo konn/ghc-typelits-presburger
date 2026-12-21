@@ -1,191 +1,209 @@
 {- HLINT ignore "Use camelCase" -}
 {- HLINT ignore "Move filter" -}
-{-# LANGUAGE CPP #-}
-{-# LANGUAGE FlexibleInstances #-}
-{-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE PatternGuards #-}
-{-# LANGUAGE PatternSynonyms #-}
-{-# LANGUAGE TypeSynonymInstances #-}
-{-# LANGUAGE ViewPatterns #-}
+{-# LANGUAGE CPP, FlexibleInstances, OverloadedStrings, PatternGuards #-}
+{-# LANGUAGE PatternSynonyms, TypeSynonymInstances, ViewPatterns      #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
 
 module GHC.TypeLits.Presburger.Compat (module GHC.TypeLits.Presburger.Compat) where
 
-import Data.Coerce (coerce)
+import Data.Coerce   (coerce)
 import Data.Function (on)
+#if !MIN_VERSION_ghc(9,14,1)
 import Data.Functor ((<&>))
-import Data.Generics.Twins
-import GHC.TypeLits.Presburger.Flags
-import GHC.Types.Unique as GHC.TypeLits.Presburger.Compat (Unique, getUnique)
-import qualified GHC.Types.Unique as Unique (Unique, getKey)
+#endif
+import           Data.Generics.Twins
+import           GHC.TypeLits.Presburger.Flags
+import           GHC.Types.Unique              as GHC.TypeLits.Presburger.Compat (Unique,
+                                                                                  getUnique)
+import qualified GHC.Types.Unique              as Unique (Unique, getKey)
+#if MIN_VERSION_ghc(9,14,1)
+import Control.Arrow             (first, second)
+import Data.List                 (groupBy, partition, sortOn)
+import Data.Maybe                (fromMaybe, mapMaybe)
+import GHC.Core                  (Expr (Coercion))
+import GHC.Core.Predicate        as GHC.TypeLits.Presburger.Compat (mkNomEqPred)
+import GHC.Driver.Env            (hsc_home_unit_maybe, hsc_units)
+import GHC.Tc.Plugin             (findImportedModule, getTopEnv, tcPluginIO)
+import GHC.Tc.Types.Evidence     (EvTerm (EvExpr))
+import GHC.Types.Name.Occurrence (OccName)
+import GHC.Types.PkgQual         (PkgQual (NoPkgQual, ThisPkg))
+import GHC.Unit.Finder           (FindResult (Found), findPluginModule)
+import GHC.Unit.Home             (homeUnitId)
+import GHC.Unit.State            (lookupUnitId, preloadUnits)
+import GHC.Utils.Outputable      (empty, text, ($$), (<+>))
+import GHC.Utils.Panic           (panicDoc)
+#else
+import GHC.Core.Predicate (mkPrimEqPredRole)
+#endif
+
 #if MIN_VERSION_ghc(9,10,1)
-import GHC.Builtin.Names (gHC_INTERNAL_TYPENATS, gHC_INTERNAL_TYPEERROR)
-import GHC.Builtin.Names (mkGhcInternalModule)
+import GHC.Builtin.Names (gHC_INTERNAL_TYPEERROR, gHC_INTERNAL_TYPENATS,
+                          mkGhcInternalModule)
 #else
 import GHC.Builtin.Names (gHC_TYPENATS)
 #if MIN_VERSION_ghc(9,4,1)
-import GHC.Builtin.Names (gHC_TYPENATS, gHC_TYPEERROR)
+import GHC.Builtin.Names (gHC_TYPEERROR, gHC_TYPENATS)
 #endif
 #endif
 import GHC.Tc.Types.Constraint as GHC.TypeLits.Presburger.Compat
-import GHC.Tc.Types.Origin as GHC.TypeLits.Presburger.Compat (CtOrigin (..))
-import GHC.TcPluginM.Extra as GHC.TypeLits.Presburger.Compat (
-  evByFiat,
-  lookupModule,
-  lookupName,
-  tracePlugin,
- )
+import GHC.Tc.Types.Origin     as GHC.TypeLits.Presburger.Compat (CtOrigin (..))
+#if !MIN_VERSION_ghc(9,14,1)
+import GHC.TcPluginM.Extra as GHC.TypeLits.Presburger.Compat (evByFiat,
+                                                              lookupModule,
+                                                              lookupName,
+                                                              tracePlugin)
+#endif
 #if MIN_VERSION_ghc(9,4,1)
-import GHC.Tc.Types as GHC.TypeLits.Presburger.Compat (TcPlugin (..), TcPluginSolveResult (..))
-import GHC.Builtin.Types as GHC.TypeLits.Presburger.Compat (cTupleTyCon, cTupleDataCon)
+import GHC.Builtin.Types     as GHC.TypeLits.Presburger.Compat (cTupleDataCon,
+                                                                cTupleTyCon)
+import GHC.Core.DataCon      as GHC.TypeLits.Presburger.Compat (dataConWrapId)
+import GHC.Core.TyCo.Rep     as GHC.TypeLits.Presburger.Compat (Coercion,
+                                                                UnivCoProvenance (..))
+import GHC.Plugins           as GHC.TypeLits.Presburger.Compat (Role (..),
+                                                                mkUnivCo)
+import GHC.Tc.Types          as GHC.TypeLits.Presburger.Compat (TcPlugin (..),
+                                                                TcPluginSolveResult (..))
 import GHC.Tc.Types.Evidence as GHC.TypeLits.Presburger.Compat (evCast)
-import GHC.Plugins as GHC.TypeLits.Presburger.Compat (mkUnivCo, Role(..))
-import GHC.Core.TyCo.Rep as GHC.TypeLits.Presburger.Compat (Coercion)
-import GHC.Core.TyCo.Rep as GHC.TypeLits.Presburger.Compat (UnivCoProvenance(..))
-import GHC.Core.DataCon as GHC.TypeLits.Presburger.Compat (dataConWrapId)
 #else
-import GHC.Tc.Types as GHC.TypeLits.Presburger.Compat (TcPlugin (..), TcPluginResult (..))
+import GHC.Tc.Types as GHC.TypeLits.Presburger.Compat (TcPlugin (..),
+                                                       TcPluginResult (..))
 #endif
 #if MIN_VERSION_ghc(9,12,1)
 -- mkBaseModule is not available in GHC 9.12.1+
 import GHC.Core.Reduction (reductionReducedType)
 #elif MIN_VERSION_ghc(9,4,1)
-import GHC.Builtin.Names as GHC.TypeLits.Presburger.Compat (mkBaseModule)
+import GHC.Builtin.Names  as GHC.TypeLits.Presburger.Compat (mkBaseModule)
 import GHC.Core.Reduction (reductionReducedType)
 #else
 import qualified GHC.Builtin.Names as Old
 #endif
-import GHC.Builtin.Types as GHC.TypeLits.Presburger.Compat (
-  boolTyCon,
-  eqTyConName,
-  promotedEQDataCon,
-  promotedGTDataCon,
-  promotedLTDataCon,
- )
-import qualified GHC.Builtin.Types as TysWiredIn
-import GHC.Builtin.Types.Literals as GHC.TypeLits.Presburger.Compat
-import GHC.Core.Class as GHC.TypeLits.Presburger.Compat (className, classTyCon)
-import GHC.Core.FamInstEnv as GHC.TypeLits.Presburger.Compat
-import GHC.Core.Predicate as GHC.TypeLits.Presburger.Compat (EqRel (..), Pred (..), isEqPred, mkPrimEqPredRole)
-import qualified GHC.Core.Predicate as Old (classifyPredType)
-import GHC.Core.TyCo.Rep as GHC.TypeLits.Presburger.Compat (TyLit (NumTyLit), Type (..))
-import GHC.Core.TyCon as GHC.TypeLits.Presburger.Compat
-import qualified GHC.Core.Type as Old
-import GHC.Core.Unify as Old (tcUnifyTy)
-import GHC.Data.FastString as GHC.TypeLits.Presburger.Compat (FastString, fsLit, unpackFS)
-import GHC.Hs as GHC.TypeLits.Presburger.Compat (HsModule (..), NoExtField (..))
-import GHC.Hs.Extension as GHC.TypeLits.Presburger.Compat (GhcPs)
-import GHC.Hs.ImpExp as GHC.TypeLits.Presburger.Compat (ImportDecl (..), ImportDeclQualifiedStyle (..))
-import GHC.Unit.Types (Module, UnitId, toUnitId)
-import GHC.Unit.Types as GHC.TypeLits.Presburger.Compat (mkModule)
+import           GHC.Builtin.Types          as GHC.TypeLits.Presburger.Compat (boolTyCon,
+                                                                               eqTyConName,
+                                                                               promotedEQDataCon,
+                                                                               promotedGTDataCon,
+                                                                               promotedLTDataCon)
+import qualified GHC.Builtin.Types          as TysWiredIn
+import           GHC.Builtin.Types.Literals as GHC.TypeLits.Presburger.Compat
+import           GHC.Core.Class             as GHC.TypeLits.Presburger.Compat (className,
+                                                                               classTyCon)
+import           GHC.Core.FamInstEnv        as GHC.TypeLits.Presburger.Compat
+import           GHC.Core.Predicate         as GHC.TypeLits.Presburger.Compat (EqRel (..),
+                                                                               Pred (..),
+                                                                               isEqPred)
+import qualified GHC.Core.Predicate         as Old (classifyPredType)
+import           GHC.Core.TyCo.Rep          as GHC.TypeLits.Presburger.Compat (TyLit (NumTyLit),
+                                                                               Type (..))
+import           GHC.Core.TyCon             as GHC.TypeLits.Presburger.Compat
+import qualified GHC.Core.Type              as Old
+import           GHC.Core.Unify             as Old (tcUnifyTy)
+import           GHC.Data.FastString        as GHC.TypeLits.Presburger.Compat (FastString,
+                                                                               fsLit,
+                                                                               unpackFS)
+import           GHC.Hs                     as GHC.TypeLits.Presburger.Compat (HsModule (..),
+                                                                               NoExtField (..))
+import           GHC.Hs.Extension           as GHC.TypeLits.Presburger.Compat (GhcPs)
+import           GHC.Hs.ImpExp              as GHC.TypeLits.Presburger.Compat (ImportDecl (..),
+                                                                               ImportDeclQualifiedStyle (..))
+import           GHC.Unit.Types             (Module, UnitId, toUnitId)
+import           GHC.Unit.Types             as GHC.TypeLits.Presburger.Compat (mkModule)
 #if MIN_VERSION_ghc(9,2,0)
 import GHC.Driver.Env.Types as GHC.TypeLits.Presburger.Compat (HscEnv (hsc_dflags))
 #if !MIN_VERSION_ghc(9,12,1)
 import GHC.Builtin.Names (mkBaseModule)
 #endif
 #else
-import GHC.Driver.Types as GHC.TypeLits.Presburger.Compat (HscEnv (hsc_dflags))
-import GHC.Driver.Session (unitState, unitDatabases)
+import GHC.Driver.Session (unitDatabases, unitState)
+import GHC.Driver.Types   as GHC.TypeLits.Presburger.Compat (HscEnv (hsc_dflags))
 #endif
 import GHC.Plugins (InScopeSet, Name, Outputable, Unit, emptyUFM, moduleUnit)
 #if MIN_VERSION_ghc(9,2,0)
-import GHC.Hs as GHC.TypeLits.Presburger.Compat (HsParsedModule(..))
-import GHC.Types.TyThing as GHC.TypeLits.Presburger.Compat (lookupTyCon)
 import GHC.Builtin.Types (naturalTy)
+import GHC.Hs            as GHC.TypeLits.Presburger.Compat (HsParsedModule (..))
+import GHC.Types.TyThing as GHC.TypeLits.Presburger.Compat (lookupTyCon)
 #else
-import GHC.Plugins as GHC.TypeLits.Presburger.Compat 
-  ( HsParsedModule(..),
-    lookupTyCon,
-    typeNatKind
-  )
+import GHC.Plugins as GHC.TypeLits.Presburger.Compat (HsParsedModule (..),
+                                                      lookupTyCon, typeNatKind)
 #endif
 
 #if MIN_VERSION_ghc(9,6,1)
-import GHC.Plugins as GHC.TypeLits.Presburger.Compat
-  ( Subst (..),
-    emptySubst,
-    unionSubst,
-  )
-import GHC.Core.TyCo.Compare as GHC.TypeLits.Presburger.Compat
-  (eqType)
+import GHC.Core.TyCo.Compare as GHC.TypeLits.Presburger.Compat (eqType)
+import GHC.Plugins           as GHC.TypeLits.Presburger.Compat (Subst (..),
+                                                                emptySubst,
+                                                                unionSubst)
 #else
-import GHC.Plugins as GHC.TypeLits.Presburger.Compat
-  ( TCvSubst (..),
-    emptyTCvSubst,
-    eqType,
-    unionTCvSubst,
-  )
+import GHC.Plugins as GHC.TypeLits.Presburger.Compat (TCvSubst (..),
+                                                      emptyTCvSubst, eqType,
+                                                      unionTCvSubst)
 #endif
 
 import GHC.Core.InstEnv as GHC.TypeLits.Presburger.Compat (classInstances)
-import GHC.Plugins as GHC.TypeLits.Presburger.Compat (
-  GenericUnitInfo (..),
-  Hsc,
-  PackageName (..),
-  Plugin (..),
-  TvSubstEnv,
-  TyVar,
-  UnitDatabase (..),
-  consDataCon,
-  defaultPlugin,
-  elementOfUniqSet,
-  isNumLitTy,
-  isStrLitTy,
-  mkTcOcc,
-  mkTyConTy,
-  mkTyVarTy,
-  mkUniqSet,
-  nilDataCon,
-  ppr,
-  promotedFalseDataCon,
-  promotedTrueDataCon,
-  purePlugin,
-  splitTyConApp,
-  splitTyConApp_maybe,
-  text,
-  tyConAppTyCon_maybe,
-  typeKind,
- )
-import GHC.Tc.Plugin (lookupOrig)
+import GHC.Plugins      as GHC.TypeLits.Presburger.Compat (GenericUnitInfo (..),
+                                                           Hsc,
+                                                           PackageName (..),
+                                                           Plugin (..),
+                                                           TvSubstEnv, TyVar,
+                                                           UnitDatabase (..),
+                                                           consDataCon,
+                                                           defaultPlugin,
+                                                           elementOfUniqSet,
+                                                           isNumLitTy,
+                                                           isStrLitTy, mkTcOcc,
+                                                           mkTyConTy, mkTyVarTy,
+                                                           mkUniqSet,
+                                                           nilDataCon, ppr,
+                                                           promotedFalseDataCon,
+                                                           promotedTrueDataCon,
+                                                           purePlugin,
+                                                           splitTyConApp,
+                                                           splitTyConApp_maybe,
+                                                           text,
+                                                           tyConAppTyCon_maybe,
+                                                           typeKind)
+import GHC.Tc.Plugin    (lookupOrig)
 #if MIN_VERSION_ghc(9,2,0)
-import GHC.Tc.Plugin (unsafeTcPluginTcM)
+import GHC.Tc.Plugin  (unsafeTcPluginTcM)
+import GHC.Unit.Types as GHC.TypeLits.Presburger.Compat (IsBootInterface (..))
+#if !MIN_VERSION_ghc(9,14,1)
 import GHC.Utils.Logger (getLogger)
-import GHC.Unit.Types as GHC.TypeLits.Presburger.Compat (IsBootInterface(..))
+#endif
 #else
-import GHC.Driver.Types as GHC.TypeLits.Presburger.Compat (IsBootInterface(..))
+import GHC.Driver.Types as GHC.TypeLits.Presburger.Compat (IsBootInterface (..))
 #endif
 
-import GHC.Tc.Plugin as GHC.TypeLits.Presburger.Compat (
-  TcPluginM,
-  getInstEnvs,
-  getTopEnv,
-  lookupOrig,
-  matchFam,
-  newFlexiTyVar,
-  newWanted,
-  tcLookupClass,
-  tcLookupTyCon,
-  tcPluginIO,
-  tcPluginTrace,
- )
-import GHC.Tc.Types as GHC.TypeLits.Presburger.Compat (TcPlugin (..))
-import GHC.Tc.Types.Constraint as GHC.TypeLits.Presburger.Compat (
-  Ct,
-  CtEvidence,
-  ctEvPred,
-  ctEvidence,
-  isWanted,
- )
-import GHC.Tc.Types.Evidence as GHC.TypeLits.Presburger.Compat (EvTerm)
-import GHC.Tc.Utils.Monad as GHC.TypeLits.Presburger.Compat (getCtLocM, unsafeTcPluginTcM)
-import GHC.Tc.Utils.TcType (TcTyVar, TcType)
-import GHC.Tc.Utils.TcType as GHC.TypeLits.Presburger.Compat (tcTyFamInsts)
+import GHC.Tc.Plugin           as GHC.TypeLits.Presburger.Compat (TcPluginM,
+                                                                  getInstEnvs,
+                                                                  getTopEnv,
+                                                                  lookupOrig,
+                                                                  matchFam,
+                                                                  newFlexiTyVar,
+                                                                  newWanted,
+                                                                  tcLookupClass,
+                                                                  tcLookupTyCon,
+                                                                  tcPluginIO,
+                                                                  tcPluginTrace)
+import GHC.Tc.Types            as GHC.TypeLits.Presburger.Compat (TcPlugin (..))
+import GHC.Tc.Types.Constraint as GHC.TypeLits.Presburger.Compat (Ct,
+                                                                  CtEvidence,
+                                                                  ctEvPred,
+                                                                  ctEvidence,
+                                                                  isWanted)
+import GHC.Tc.Types.Evidence   as GHC.TypeLits.Presburger.Compat (EvTerm)
+import GHC.Tc.Utils.Monad      as GHC.TypeLits.Presburger.Compat (getCtLocM,
+                                                                  unsafeTcPluginTcM)
+import GHC.Tc.Utils.TcType     (TcTyVar, TcType)
+import GHC.Tc.Utils.TcType     as GHC.TypeLits.Presburger.Compat (tcTyFamInsts)
+#if !MIN_VERSION_ghc(9,14,1)
 import qualified GHC.TcPluginM.Extra as Extra
-import GHC.Types.Name.Occurrence as GHC.TypeLits.Presburger.Compat (emptyOccSet, mkInstTyTcOcc)
-import GHC.Unit.Module as GHC.TypeLits.Presburger.Compat (ModuleName, mkModuleName)
+#endif
+import GHC.Types.Name.Occurrence as GHC.TypeLits.Presburger.Compat (emptyOccSet,
+                                                                    mkInstTyTcOcc)
+import GHC.Unit.Module           as GHC.TypeLits.Presburger.Compat (ModuleName,
+                                                                    mkModuleName)
+#if !MIN_VERSION_ghc(9,14,1)
 import GHC.Unit.State (UnitState (preloadUnits), initUnits)
-import GHC.Unit.State as GHC.TypeLits.Presburger.Compat (lookupPackageName)
-import GHC.Unit.Types (UnitId (..), fsToUnit, toUnitId)
+#endif
+import GHC.Unit.State       as GHC.TypeLits.Presburger.Compat (lookupPackageName)
+import GHC.Unit.Types       (UnitId (..), fsToUnit, toUnitId)
 import GHC.Utils.Outputable as GHC.TypeLits.Presburger.Compat (showSDocUnsafe)
 
 #if !MIN_VERSION_ghc(9,4,1)
@@ -194,10 +212,10 @@ type TcPluginSolveResult = TcPluginResult
 
 -- mkUnivCo API compatibility
 #if MIN_VERSION_ghc(9,12,1)
-mkUnivCo' :: UnivCoProvenance -> Role -> Type -> Type -> Coercion  
+mkUnivCo' :: UnivCoProvenance -> Role -> Type -> Type -> Coercion
 mkUnivCo' prov role ty1 ty2 = mkUnivCo prov [] role ty1 ty2
 #else
-mkUnivCo' :: UnivCoProvenance -> Role -> Type -> Type -> Coercion  
+mkUnivCo' :: UnivCoProvenance -> Role -> Type -> Type -> Coercion
 mkUnivCo' = mkUnivCo
 #endif
 
@@ -261,7 +279,7 @@ unionTvSubst s1 s2 =
 
 fromTCv :: TCvSubst -> TvSubst
 #if MIN_VERSION_ghc(9,6,1)
-fromTCv (Subst set _ tvsenv _) = TvSubst set tvsenv
+fromTCv (Subst set _ tvsenv _)  = TvSubst set tvsenv
 #else
 fromTCv (TCvSubst set tvsenv _) = TvSubst set tvsenv
 #endif
@@ -291,7 +309,7 @@ getEqBoolTyCon = do
 
 decompFunTy :: Type -> [Type]
 decompFunTy (FunTy _ _ t1 t2) = t1 : decompFunTy t2
-decompFunTy t = [t]
+decompFunTy t                 = [t]
 
 newtype TypeEq = TypeEq {runTypeEq :: Type}
 
@@ -305,7 +323,7 @@ isTrivial :: Old.PredType -> Bool
 isTrivial ty =
   case classifyPredType ty of
     EqPred _ l r -> l `eqType` r
-    _ -> False
+    _            -> False
 
 normaliseGivens ::
   [Ct] -> TcPluginM [Ct]
@@ -313,7 +331,11 @@ normaliseGivens =
   fmap (return . filter (not . isTrivial . ctEvPred . ctEvidence))
     . (++)
     <$> id
+#if MIN_VERSION_ghc(9,14,1)
+    <*> flattenGivens
+#else
     <*> Extra.flattenGivens
+#endif
 
 #if MIN_VERSION_ghc(8,4,1)
 type Substitution = [(TcTyVar, TcType)]
@@ -322,13 +344,25 @@ type Substitution = TvSubst
 #endif
 
 subsCt :: Substitution -> Ct -> Ct
+#if MIN_VERSION_ghc(9,14,1)
+subsCt = substCt
+#else
 subsCt = Extra.substCt
+#endif
 
 subsType :: Substitution -> Type -> Type
+#if MIN_VERSION_ghc(9,14,1)
+subsType = substType
+#else
 subsType = Extra.substType
+#endif
 
 mkSubstitution :: [Ct] -> Substitution
+#if MIN_VERSION_ghc(9,14,1)
+mkSubstitution = map fst . mkSubst'
+#else
 mkSubstitution = map fst . Extra.mkSubst'
+#endif
 
 classifyPredType :: Type -> PredTree
 classifyPredType ty = case Old.classifyPredType ty of
@@ -341,6 +375,7 @@ classifyPredType ty = case Old.classifyPredType ty of
 fsToUnitId :: FastString -> UnitId
 fsToUnitId = toUnitId . fsToUnit
 
+#if !MIN_VERSION_ghc(9,14,1)
 loadedPackageNames ::
   [UnitDatabase UnitId] ->
   UnitState ->
@@ -349,15 +384,24 @@ loadedPackageNames unitDb us =
   let preloads = mkUniqSet $ map (\(UnitId p) -> p) $ preloadUnits us
       ents = filter ((`elementOfUniqSet` preloads) . unitIdFS . unitId) $ concatMap unitDatabaseUnits unitDb
    in map (coerce . unitPackageName) ents
+#endif
 
 type RawPackageName = FastString
 
 preloadedUnitsM :: TcPluginM [RawPackageName]
-#if MIN_VERSION_ghc(9,4,0)
+#if MIN_VERSION_ghc(9,14,1)
+preloadedUnitsM = do
+  us <- hsc_units <$> getTopEnv
+  let packNames =
+        map (coerce . unitPackageName)
+          $ mapMaybe (lookupUnitId us) (preloadUnits us)
+  tcPluginTrace "pres: packs" $ ppr packNames
+  pure packNames
+#elif MIN_VERSION_ghc(9,4,0)
 preloadedUnitsM = do
   logger <- unsafeTcPluginTcM getLogger
   dflags <- hsc_dflags <$> getTopEnv
-  packNames <- tcPluginIO $ initUnits logger dflags Nothing mempty <&> 
+  packNames <- tcPluginIO $ initUnits logger dflags Nothing mempty <&>
     \(unitDb, us, _, _ ) -> loadedPackageNames unitDb us
   tcPluginTrace "pres: packs" $ ppr packNames
   pure $ coerce packNames
@@ -365,7 +409,7 @@ preloadedUnitsM = do
 preloadedUnitsM = do
   logger <- unsafeTcPluginTcM getLogger
   dflags <- hsc_dflags <$> getTopEnv
-  packNames <- tcPluginIO $ initUnits logger dflags Nothing <&> 
+  packNames <- tcPluginIO $ initUnits logger dflags Nothing <&>
     \(unitDb, us, _, _ ) -> loadedPackageNames unitDb us
   tcPluginTrace "pres: packs" $ ppr packNames
   pure packNames
@@ -423,7 +467,7 @@ lookupTyNatPredLeq :: TcPluginM Name
 #if MIN_VERSION_ghc(9,2,0)
 lookupTyNatPredLeq = lookupOrig dATA_TYPE_ORD (mkTcOcc "<=")
 #else
-lookupTyNatPredLeq = 
+lookupTyNatPredLeq =
   lookupOrig gHC_TYPENATS (mkTcOcc "<=")
 #endif
 
@@ -431,13 +475,13 @@ lookupTyNatBoolLeq :: TcPluginM TyCon
 #if MIN_VERSION_ghc(9,2,0)
 lookupTyNatBoolLeq = tcLookupTyCon =<< lookupOrig dATA_TYPE_ORD (mkTcOcc "<=?")
 #else
-lookupTyNatBoolLeq = 
+lookupTyNatBoolLeq =
   pure typeNatLeqTyCon
 #endif
 
 lookupAssertTyCon :: TcPluginM (Maybe TyCon)
 #if MIN_VERSION_base(4,17,0)
-lookupAssertTyCon = 
+lookupAssertTyCon =
   fmap Just . tcLookupTyCon =<< lookupOrig gHC_TYPEERROR (mkTcOcc "Assert")
 #else
 lookupAssertTyCon = pure Nothing
@@ -531,7 +575,7 @@ matchFam' :: TyCon -> [Type] -> TcPluginM (Maybe Type)
 #if MIN_VERSION_ghc(9,4,1)
 matchFam' con args = fmap reductionReducedType <$> matchFam con args
 #else
-matchFam' con args = fmap snd <$> matchFam con args 
+matchFam' con args = fmap snd <$> matchFam con args
 #endif
 
 getKey :: Unique.Unique -> Int
@@ -546,4 +590,123 @@ getVoidTyCon = tcLookupTyCon =<< lookupOrig aMod (mkTcOcc "Void")
     aMod = mkBaseModule "GHC.Base"
 #else
     aMod = mkBaseModule "Data.Void"
+#endif
+
+
+#if !MIN_VERSION_ghc(9,14,1)
+mkNomEqPred :: Type -> Type -> Type
+mkNomEqPred = mkPrimEqPredRole Nominal
+#else
+-- | The 'EvTerm' equivalent for 'Unsafe.unsafeCoerce'
+-- SAFETY: Only invoked with pairs of types proven equal by the Presburger arithmetic solver.
+evByFiat :: String -> Type -> Type -> EvTerm
+evByFiat name t1 t2 =
+  EvExpr $ Coercion $ mkUnivCo (PluginProv name) [] Nominal t1 t2
+
+lookupModule :: ModuleName -> FastString -> TcPluginM Module
+lookupModule mod_nm _pkg = do
+  hsc_env <- getTopEnv
+  let mhome_unit = hsc_home_unit_maybe hsc_env
+  found_module <- tcPluginIO $ findPluginModule hsc_env mod_nm
+  case found_module of
+    Found _ h -> return h
+    _ -> do
+      let pkg_qual = maybe NoPkgQual (ThisPkg . homeUnitId) mhome_unit
+      found_module' <- findImportedModule mod_nm pkg_qual
+      case found_module' of
+        Found _ h -> return h
+        _         -> panicDoc "Couldn't find module" (ppr mod_nm)
+
+lookupName :: Module -> OccName -> TcPluginM Name
+lookupName = lookupOrig
+
+tracePlugin :: String -> TcPlugin -> TcPlugin
+tracePlugin s (TcPlugin { tcPluginInit = initP
+                        , tcPluginSolve = solveP
+                        , tcPluginRewrite = rewriteP
+                        , tcPluginStop = stopP
+                        }) =
+  TcPlugin
+    { tcPluginInit = traceInit
+    , tcPluginSolve = traceSolve
+    , tcPluginRewrite = rewriteP
+    , tcPluginStop = traceStop
+    }
+  where
+    traceInit = tcPluginTrace ("tcPluginInit " <> s) empty >> initP
+    traceStop z = tcPluginTrace ("tcPluginStop " <> s) empty >> stopP z
+    traceSolve z ev given wanted = do
+      tcPluginTrace
+        ("tcPluginSolve start " <> s)
+        (text "given   =" <+> ppr given $$ text "wanted  =" <+> ppr wanted)
+      r <- solveP z ev given wanted
+      case r of
+        TcPluginOk solved new ->
+          tcPluginTrace
+            ("tcPluginSolve ok " <> s)
+            (text "solved =" <+> ppr solved $$ text "new    =" <+> ppr new)
+        TcPluginContradiction bad ->
+          tcPluginTrace ("tcPluginSolve contradiction " <> s) (text "bad =" <+> ppr bad)
+        TcPluginSolveResult bad solved new ->
+          tcPluginTrace
+            ("tcPluginSolveResult " <> s)
+            (text "solved =" <+> ppr solved $$ text "bad    =" <+> ppr bad $$ text "new    =" <+> ppr new)
+      return r
+
+substType :: [(TcTyVar, TcType)] -> TcType -> TcType
+substType subst tv@(TyVarTy v) = fromMaybe tv (lookup v subst)
+substType subst (AppTy t1 t2) = AppTy (substType subst t1) (substType subst t2)
+substType subst (TyConApp tc xs) = TyConApp tc (map (substType subst) xs)
+substType _subst t@(ForAllTy _tv _ty) = t
+substType subst (FunTy k1 k2 t1 t2) = FunTy k1 k2 (substType subst t1) (substType subst t2)
+substType _ l@(LitTy _) = l
+substType subst (CastTy ty co) = CastTy (substType subst ty) co
+substType _ co@(CoercionTy _) = co
+
+overEvidencePredType :: (TcType -> TcType) -> Ct -> Ct
+overEvidencePredType f (CDictCan di) =
+  let ev = di_ev di
+   in CDictCan (di {di_ev = setCtEvPredType ev (f $ ctEvPred ev)})
+overEvidencePredType f (CIrredCan ir) =
+  let ev = ir_ev ir
+   in CIrredCan (ir {ir_ev = setCtEvPredType ev (f $ ctEvPred ev)})
+overEvidencePredType f (CEqCan eq) =
+  let ev = eq_ev eq
+   in CEqCan (eq {eq_ev = setCtEvPredType ev (f $ ctEvPred ev)})
+overEvidencePredType f (CNonCanonical ev) =
+  CNonCanonical $ setCtEvPredType ev (f $ ctEvPred ev)
+overEvidencePredType f (CQuantCan qci) =
+  let ev = qci_ev qci
+   in CQuantCan (qci {qci_ev = setCtEvPredType ev (f $ ctEvPred ev)})
+
+substCt :: [(TcTyVar, TcType)] -> Ct -> Ct
+substCt subst = overEvidencePredType (substType subst)
+
+mkSubst :: Ct -> Maybe ((TcTyVar, TcType), Ct)
+mkSubst ct@(CEqCan eq)
+  | TyVarLHS tyvar <- eq_lhs eq = Just ((tyvar, eq_rhs eq), ct)
+mkSubst _ = Nothing
+
+mkSubst' :: [Ct] -> [((TcTyVar, TcType), Ct)]
+mkSubst' = foldr substSubst [] . mapMaybe mkSubst
+  where
+    substSubst ((tv, t), ct) s =
+      ((tv, substType (map fst s) t), ct)
+        : map (first (second (substType [(tv, t)]))) s
+
+flatToCt :: [((TcTyVar, TcType), Ct)] -> Maybe Ct
+flatToCt [((_, lhs), ct), ((_, rhs), _)] =
+  Just $ mkNonCanonical $ CtGiven $ GivenCt (mkNomEqPred lhs rhs) (ctEvId ct) (ctLoc ct)
+flatToCt _ = Nothing
+
+flattenGivens :: [Ct] -> [Ct]
+flattenGivens givens =
+  mapMaybe flatToCt flat <> map (substCt subst') givens
+  where
+    subst = mkSubst' givens
+    (flat, subst') =
+      second (map fst . concat)
+        $ partition ((>= 2) . length)
+        $ groupBy ((==) `on` (fst . fst))
+        $ sortOn (fst . fst) subst
 #endif
